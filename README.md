@@ -4,7 +4,7 @@ Cloudy 的非官方二次开发版，基于 [nya-owo/cloudy](https://github.com/
 
 Cloudy 本体基于 [egoist/mygo-cloudmusic](https://github.com/egoist/mygo-cloudmusic)，以 AGPL-3.0 开源。本项目同样遵循 AGPL-3.0。
 
-> 本项目是非官方修改版，**与网易云音乐官方无关**。原作者：nya（[nya-owo/cloudy](https://github.com/nya-owo/cloudy)）。
+> 本项目是非官方修改版，**与网易云音乐官方无关**。原作者：nya（[nya-owo/cloudy](https://github.com/nya-owo/cloudy)）。此项目由AI辅助制作。
 
 ---
 
