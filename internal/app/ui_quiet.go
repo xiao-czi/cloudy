@@ -110,6 +110,10 @@ func (a *app) quietShown(c *ui.Context, el ui.Element, tr *netease.Track, lines 
 // quietFaded is how much of the lyrics shows under a hot comment.
 const quietFaded = 0.06
 
+// mutedAlpha is how much of each of them shows with the comments out: the
+// same for every line, the one sung among them.
+const mutedAlpha = 0.26
+
 // quietUnder fades e, the lyrics, under a hot comment as far in as dim,
 // and hides it once the comment is all in.
 func quietUnder(e ui.Element, dim float32) ui.Element {

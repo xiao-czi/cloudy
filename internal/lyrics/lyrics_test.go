@@ -94,6 +94,29 @@ func TestIsCredit(t *testing.T) {
 		"悴んだ心 ふるえる眼差し":       false,
 		"词：方文山":              true,
 		"曲终人散：空余叹":           false,
+		// The sets that write the part in one character and its Latin name
+		// after it (the user, 2026-12-08).
+		"词Lyricist：方文山": true,
+		"曲Composer：陈小霞": true,
+		// The names a set lists besides the writer's, and the title over the
+		// block.
+		"演唱：林俊杰":  true,
+		"统筹：陈泽杉":  true,
+		"制作信息":    true,
+		"【制作信息】":  true,
+		"Credits": true,
+		"Mixed by: Ben": true,
+		// A line of the lyric that opens with a word a credit may too stays:
+		// the colon is what makes the credit (the user, 2026-12-08).
+		"Cover you as you desire": false,
+		"Written in the stars":    false,
+		"Music in the air":        false,
+		"Guitar in my hands":      false,
+		"Producer 周杰伦":          false,
+		// A line of the lyric, not a credit, though it begins with 曲.
+		"曲 终人散":    false,
+		"音乐 在耳边响起": false,
+		"爱：是一道光":  false,
 	} {
 		if IsCredit(text) != want {
 			t.Errorf("%q: %v", text, !want)

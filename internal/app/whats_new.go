@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -39,7 +42,7 @@ type whatsNewState struct {
 }
 
 // releaseRepo is where the releases, and their notes, are.
-const releaseRepo = "nya-owo/cloudy"
+const releaseRepo = "xiao-czi/Cloudy-Next"
 
 // fetchReleaseNotes asks GitHub for the notes of version's release, for an
 // update the app did not install itself; tests swap it.
@@ -74,6 +77,54 @@ func sameVersion(a, b string) bool {
 	return a != "" && a == b
 }
 
+// saidPath is where the version whose pane was said is kept, beside the
+// settings, or "" when there are none to keep it beside.
+func saidPath(settingsPath string) string {
+	if settingsPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(settingsPath), "whats-new.json")
+}
+
+// whatsNewSaid is the version whose pane was said last, or "".
+//
+// It is kept apart from the settings because it is said once a version: an
+// instance of the version from before an update may still be running, and
+// saves the settings whole, LastVersion among them, which would bring the
+// pane up again at the next launch, and the one after (the user, 2026-12-07).
+func whatsNewSaid(path string) string {
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var said struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(b, &said) != nil {
+		return ""
+	}
+	return said.Version
+}
+
+// noteWhatsNewSaid keeps that the pane of version was said.
+func noteWhatsNewSaid(path, version string) {
+	if path == "" {
+		return
+	}
+	b, err := json.Marshal(struct {
+		Version string `json:"version"`
+	}{version})
+	if err != nil {
+		return
+	}
+	if err := writeFileAtomic(path, b, 0o600); err != nil {
+		log.Println("whats new:", err)
+	}
+}
+
 // noteVersion notes the version running. The first launch after an update
 // opens the pane of what it brought, once: a first install has nothing to
 // say, and a development build no version.
@@ -96,6 +147,14 @@ func (a *app) noteVersion(current string) {
 	if !updated {
 		return
 	}
+	said := saidPath(s.path)
+	if sameVersion(whatsNewSaid(said), current) {
+		// Said at the first launch of it already: the settings were put back
+		// to the version from before by an instance still running, and only
+		// what this file keeps says the pane was there.
+		return
+	}
+	noteWhatsNewSaid(said, current)
 	w := &a.whatsNew
 	held := a.channel.asking
 	*w = whatsNewState{open: !held, held: held, back: back, version: current, notes: notes, cover: cover, try: try}
@@ -163,10 +222,6 @@ func (a *app) whatsNewDialog(c *ui.Context) {
 		// The foot: a quiet line to the support page on the left, once
 		// in a version, and the buttons on the right.
 		ui.Row(c).Padding(16, 28, 22, 28).Gap(10).AlignItems(ui.Center).Children(func() {
-			a.supportLine(c, ink, func() {
-				w.open = false
-				a.openSupport()
-			})
 			if (w.cover || w.try) && settingButton(c.Key("open-effects"), ink, "去设置", nil, false, false).Clicked() {
 				w.open = false
 				a.openSettingsAt(settingsAppearance)

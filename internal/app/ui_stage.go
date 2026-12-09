@@ -51,13 +51,10 @@ func easeOutCubic(t float32) float32 {
 }
 
 // stageShapes lays out the words of a line at font size f.
-func stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
+func (a *app) stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
 	seed := float64(l.At / time.Millisecond)
 	shapes := make([]wordShape, len(l.Words))
-	widths := make([]float32, len(l.Words))
-	for i, w := range l.Words {
-		widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Size: f, Weight: 800})
-	}
+	widths := a.widthsOf(c, a.lyricFamily(), l.Words, f, 800)
 	for i := range l.Words {
 		ws := seed + float64(i)
 		shapes[i] = wordShape{
@@ -132,7 +129,7 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 		if a.settings.StageStyle == "tilt" {
 			lead = tiltLead
 		}
-		stageNextFrame(c, lines, cur, pos, lead)
+		a.stageNextFrame(c, lines, cur, pos, lead)
 	}
 
 	box.Children(func() {
@@ -164,7 +161,7 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 				switch {
 				case cur < 0:
 					a.interlude(c, pos, 0, lines[0].At)
-				case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
+				case stageBreaks(lines, cur, pos):
 					// A long break before the next line.
 					a.interlude(c, pos, lines[cur].End, lines[cur+1].At)
 				default:
@@ -198,15 +195,30 @@ func stageFootRoom(trans bool) float32 {
 	return room
 }
 
+// stageBreaks says whether the stage shows the three dots at pos, over the
+// line cur: a long break after it, or, before the first, the intro of a song
+// that starts late.
+func stageBreaks(lines []lyrics.Line, cur int, pos time.Duration) bool {
+	if cur < 0 {
+		return len(lines) > 0
+	}
+	if cur+1 >= len(lines) {
+		return false
+	}
+	return pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second
+}
+
 // stageNextFrame asks for the next frame of the stage as soon as it
 // changes: at once while a word springs in or its glow changes, a few
 // times a second while words only drift, and else when the next word is
 // due, lead before it. Most of a song is the slow kind.
-func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration) {
-	if cur < 0 {
-		if len(lines) > 0 {
-			c.After(min(100*time.Millisecond, lines[0].At-pos))
-		}
+func (a *app) stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration) {
+	// The three dots of a break breathe: they ask for the frames their
+	// breathing shows in, rather than the drift's few a second, which made
+	// them step (the user, 2026-12-06: the dots lagged). The intro of a song
+	// that starts late breathes the same dots.
+	if stageBreaks(lines, cur, pos) {
+		a.animationFrame(c)
 		return
 	}
 	next, drifting := time.Duration(-1), false
@@ -244,8 +256,9 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 		return
 	}
 	seed := float64(l.At / time.Millisecond)
-	shapes := stageShapes(c, l, f)
-	// Where the line sits: to one side or the middle, a little up or down.
+	shapes := a.stageShapes(c, l, f)
+	// Where the line sits: to one side or the middle, a little up or down,
+	// as the stage has always had it (the user, 2026-12-06: it is to move).
 	justify := []ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
 	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
@@ -285,7 +298,8 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		glow = clamp01(since / max(0.08, 0.3*singing))
 	}
 	if after > 0 {
-		// Past: back to its size, a little dimmer, drifting as it rests.
+		// Past: back to its size, a little dimmer, drifting as it rests, as
+		// the original stage does.
 		q := easeOutCubic(after / 0.5)
 		scale = lerp(s.scale*1.4, s.scale, q)
 		opacity = lerp(1, 0.82, q)
@@ -294,6 +308,9 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		glow = 1 - clamp01(after/0.9)
 	}
 
+	// No karaoke fill here at all: the stage lights a word as a whole, as it
+	// springs in and is sung, and dims it once it is past — the original
+	// stage, with no light running across the letters (the user, 2026-12-06).
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x, y).Rotate(rotate).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
 		a.stageWordBody(c.Key("body"), word.Text, f, s.scale, blur, color)
@@ -308,17 +325,18 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 	}
 }
 
+// stageWordBody draws what shows of the word: the letters themselves, at the
+// stage's size, blurred as they come in.
 func (a *app) stageWordBody(c *ui.Context, word string, size, wordScale, blur float32, color ui.Color) {
 	if !a.settings.StageHiRes {
-		text := ui.Text(c, word).FontSize(size).FontWeight(800).NoWrap().TextColor(color)
+		text := ui.Text(c.Key("body"), word).FontSize(size).FontWeight(800).NoWrap().TextColor(color)
 		if blur > 0.3 {
 			text.Blur(blur)
 		}
 		return
 	}
-
 	rasterSize := stageWordRasterSize(size, wordScale)
-	body := ui.Box(c)
+	body := ui.Box(c.Key("body"))
 	if blur > 0.3 {
 		body.Blur(blur)
 	}

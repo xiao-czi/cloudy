@@ -34,9 +34,10 @@ func vipTagSized(c *ui.Context, text string, svip bool, size float32) ui.Element
 // in its quality menu: none for the lossy ones.
 func levelNeeds(level string) string {
 	switch level {
-	case "lossless", "hires":
+	case "lossless", "hires", "jyeffect":
 		return "VIP"
-	case "jymaster":
+	case "jymaster", "vivid", "dolby":
+		// 臻音全景声 and 杜比全景声 are SVIP's.
 		return "SVIP"
 	}
 	return ""

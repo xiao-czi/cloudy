@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -216,6 +217,10 @@ func (a *app) songMenuLabeled(c *ui.Context, tr *netease.Track, onDark bool, siz
 		// 下一首播放, or 再听一遍, under 音质 (the user, 2026-12-03).
 		first := append([]menuAction{fx, a.qualityAction(tr)}, a.nextActions(*tr)...)
 		groups := append([][]menuAction{first}, extra...)
+		// 导出歌词视频, here on the page of what plays, as the listener asked
+		// for it rather than in the settings.
+		groups = append(groups, []menuAction{a.deskLyricsAction()})
+		groups = append(groups, []menuAction{a.videoAction()})
 		a.menuBelow(b, onDark, append(groups, a.songActionsNext(tr, 0, false)...), a.songHead(tr))
 	}
 	return b
@@ -252,12 +257,39 @@ func (a *app) songContext(el ui.Element, tr *netease.Track, pid int64) {
 	a.contextMenu(el, false, func() [][]menuAction { return a.songActions(tr, pid) }, a.songHead(tr))
 }
 
-// qualityAction is 音质 in the menu of tr, what plays: its levels, the one
-// chosen checked, each taking at once (#60). A song of the listener's cloud
-// drive streams as uploaded whatever their membership, so nothing of it is
-// locked or tagged (#253).
+// deskLyricsAction opens the desktop lyrics from the menu of what plays, and
+// closes them again: the same as the settings' switch, nearer at hand (the
+// user, 2026-12-06).
+func (a *app) deskLyricsAction() menuAction {
+	label := "打开桌面歌词"
+	if a.settings.DeskLyrics {
+		label = "关闭桌面歌词"
+	}
+	return menuAction{label: label, icon: iconSubtitles, do: a.toggleDeskLyrics}
+}
+
+// videoAction is 导出歌词视频 in the menu of what plays: the lyrics page as
+// a whole, or the desktop lyrics' one line at a time (video.go).
+func (a *app) videoAction() menuAction {
+	note := ""
+	if a.videoJob != nil {
+		note = a.videoJob.status
+	}
+	return menuAction{label: "导出歌词视频", icon: iconVideo, note: note, sub: [][]menuAction{{
+		{label: "全屏歌词 MP4", icon: iconLyrics, do: func() { a.startLyricVideo("page") }},
+		{label: "透明歌词 MOV（剪映）", icon: iconSubtitles, do: func() { a.startLyricVideo("desk") }},
+	}}}
+}
+
+// qualityAction is 音质 in the menu of tr, what plays: the levels NetEase
+// serves that song at, the one chosen checked, each taking at once (#60).
+// A level the song has not is not listed at all, and each says how large
+// its file is (the user, 2026-12-05). A song of the listener's cloud drive
+// streams as uploaded whatever their membership, so nothing of it is locked
+// or tagged (#253).
 func (a *app) qualityAction(tr *netease.Track) menuAction {
 	cloud := tr != nil && tr.Privilege != nil && tr.Privilege.Cs
+	served := a.songLevels(tr)
 	var levels []menuAction
 	note := ""
 	for _, q := range qualityLevels {
@@ -265,13 +297,80 @@ func (a *app) qualityAction(tr *netease.Track) menuAction {
 		if on {
 			note = qualityShort(q.label)
 		}
+		size, sizeKnown := int64(0), false
+		if served != nil {
+			// What the song is not served at is not offered: asked for, it
+			// played as something else.
+			var ok bool
+			size, ok = served[q.level]
+			if !ok {
+				continue
+			}
+			sizeKnown = true
+		}
 		tag, locked := levelNeeds(q.level), a.levelLocked(q.level)
 		if cloud {
 			tag, locked = "", ""
 		}
-		levels = append(levels, menuAction{label: q.label, checked: on, tag: tag, locked: locked, do: func() { a.setQuality(q.level) }})
+		row := menuAction{label: q.label, checked: on, tag: tag, locked: locked, do: func() { a.setQuality(q.level) }}
+		if sizeKnown {
+			row.note = sizeText(size)
+		}
+		levels = append(levels, row)
 	}
 	return menuAction{label: "音质", icon: iconHeadset, note: note, sub: [][]menuAction{levels}}
+}
+
+// songLevels are the levels NetEase serves tr at, each with the size of its
+// file, or nil until NetEase has answered: the answer is asked for the
+// first time a song shows, off the main thread, and kept for it.
+func (a *app) songLevels(tr *netease.Track) map[string]int64 {
+	if tr == nil || tr.ID <= 0 || tr.ProgramID > 0 || tr.LocalPath != "" {
+		return nil
+	}
+	if levels := a.qualities[tr.ID]; levels != nil {
+		return levels
+	}
+	a.askLevels(tr.ID)
+	return nil
+}
+
+// songQualitiesOf asks NetEase what it serves a song at; tests replace it.
+var songQualitiesOf = netease.SongQualities
+
+// askLevels asks NetEase what it serves song id at, once, in the background.
+func (a *app) askLevels(id int64) {
+	if a.qualities == nil {
+		a.qualities = map[int64]map[string]int64{}
+	}
+	if a.qualitiesAsked == nil {
+		a.qualitiesAsked = map[int64]bool{}
+	}
+	if a.win == nil || id <= 0 || a.qualitiesAsked[id] {
+		// No window, no answer to keep it for: the menus of tests ask for
+		// none.
+		return
+	}
+	a.qualitiesAsked[id] = true
+	go func() {
+		qs := songQualitiesOf(context.Background(), id)
+		if len(qs) == 0 {
+			// NetEase was busy: ask again when the song shows next.
+			a.post(func() { delete(a.qualitiesAsked, id) })
+			return
+		}
+		levels := make(map[string]int64, len(qs))
+		for _, q := range qs {
+			levels[q.Level] = q.Size
+		}
+		a.post(func() {
+			if len(a.qualities) >= 64 {
+				// Kept for the songs listened to lately, not every one ever.
+				a.qualities, a.qualitiesAsked = map[int64]map[string]int64{}, map[int64]bool{}
+			}
+			a.qualities[id] = levels
+		})
+	}()
 }
 
 // qualityShort is a level's label without what is in brackets: 极高 for
@@ -298,3 +397,6 @@ func (a *app) setQuality(level string) {
 		}
 	}
 }
+
+
+

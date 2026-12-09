@@ -188,9 +188,10 @@ func fetchLyrics(t netease.Track) []lyrics.Line {
 // FetchLyrics fetches a track's lyrics, as they play and as they are saved:
 // those the listener chose for it, before any other. A downloaded song is
 // still NetEase's, whose lyrics of gives; a file put in the folder by hand
-// has only the .lrc beside it, if any, or those written into it, which is
-// also what a downloaded song falls back to offline, or when NetEase has
-// none. The error is of's, where nothing else has any.
+// has only the .lrc beside it, if any, or the .yrc of word-timed lyrics, or
+// those written into it, which is also what a downloaded song falls back to
+// offline, or when NetEase has none. The error is of's, where nothing else
+// has any.
 func FetchLyrics(t netease.Track, of func(id int64) (netease.LyricTexts, error)) ([]lyrics.Line, error) {
 	if lines := ownLyrics(t); len(lines) > 0 {
 		return lines, nil
@@ -205,9 +206,13 @@ func FetchLyrics(t netease.Track, of func(id int64) (netease.LyricTexts, error))
 		}
 	}
 	if t.LocalPath != "" {
-		if b, e := os.ReadFile(strings.TrimSuffix(t.LocalPath, filepath.Ext(t.LocalPath)) + ".lrc"); e == nil {
-			if lines := lyrics.FromText(string(b)); len(lines) > 0 {
-				return lines, nil
+		// Word-timed lyrics of a file may sit beside it too, as .yrc, which
+		// show the words as they are sung where .lrc only times the line.
+		for _, ext := range []string{".yrc", ".lrc"} {
+			if b, e := os.ReadFile(strings.TrimSuffix(t.LocalPath, filepath.Ext(t.LocalPath)) + ext); e == nil {
+				if lines := lyrics.FromText(string(b)); len(lines) > 0 {
+					return lines, nil
+				}
 			}
 		}
 		// Lyrics a tagging app wrote into the file itself.

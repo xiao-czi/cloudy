@@ -100,56 +100,61 @@ func (a *app) changed() {
 }
 
 // settingsPanel is the settings, a pane over the window while they are open.
+// Its glass grows out of the corner it was opened from, placed rather than
+// moved: a clip under a transform is drawn on the CPU, which draws no glass,
+// so the pane went white and back, frame after frame, as it flew out (the
+// user, 2026-12-06).
 func (a *app) settingsPanel(c *ui.Context) {
 	w, h := c.Size()
 	ink := a.inkOn(false)
+	pw, ph := min(940, w-48), max(h-72, 320)
+	a.dialogPlaced = true
 	a.settingsView.drawn = a.dialogProgress(c, "settings", 0.3, &a.settingsView.open, func(panel ui.Element, _ float32, _ bool) {
 		// It grows from the corner of who listens, whose row opens it.
-		panel.Width(min(940, w-48)).Height(max(h-72, 320)).TextColor(ink.text).Label("设置")
-		a.dialogPane(panel, 26, false)
-		panel.Children(func() {
-			a.scalingBody(c, func() {
-				ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-					a.settingsSidebar(c)
-					a.settingsBody(c)
-				})
-				ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
-					if iconButton(c.Key("close"), iconX, 14, ink.muted, "关闭").Background(ink.hover).Clicked() {
-						a.settingsView.open = false
-					}
-				})
-			})
+		panel.Width(pw).Height(ph).TextColor(ink.text).Label("设置")
+		if !a.dialogGrowing {
+			a.dialogPane(panel, 26, false)
+			panel.Children(func() { a.settingsContent(c) })
+			return
+		}
+		box := panel.LayoutBounds()
+		if box.W <= 0 || box.H <= 0 {
+			// The frame before the panel has a box shows nothing of it.
+			panel.Opacity(0)
+			return
+		}
+		k := clamp01(a.dialogGrowK)
+		t := 1 - k
+		dx, dy := (a.dialogGrowFrom.X-box.X)*t, (a.dialogGrowFrom.Y-box.Y)*t
+		shape := ui.Column(c.Key("settings-glass")).Absolute().Left(dx).Top(dy).
+			Width(lerp(a.dialogGrowFrom.W, pw, k)).Height(lerp(a.dialogGrowFrom.H, ph, k)).Clip()
+		// The material of the pane it will be, all the way: one that changes
+		// with the size shows as shimmer.
+		a.paneGrowing(shape, lerp(a.dialogGrowR, 26, k), false, min(pw, ph))
+		if f := smoothstep(0, 0.18, k); f < 1 {
+			shape.Opacity(f)
+		}
+		shape.Children(func() {
+			// Laid out where it is open, held there as the glass grows over it.
+			body := ui.Column(c.Key("settings-body")).Absolute().Left(-dx).Top(-dy).Width(pw).Height(ph)
+			body.Children(func() { a.settingsContent(c) })
 		})
 	})
 }
 
-func (a *app) globalGlassDialog(c *ui.Context) {
-	sv := &a.settingsView
-	if !sv.open {
-		sv.confirmGlass = false
-	}
-	a.dialog(c, "confirm-global-glass", 0.25, &sv.confirmGlass, func(panel ui.Element) {
-		ink := a.inkOn(false)
-		panel.Width(410).TextColor(ink.text).Label("全局液态玻璃确认")
-		a.dialogPane(panel, 26, false)
-		panel.Children(func() {
-			dialogHeader(c, ink, "开启全局液态玻璃？", "", func() { sv.confirmGlass = false })
-			ui.Row(c).PaddingX(28).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, iconWarn).Size(16, 16).Shrink(0).TextColor(warnColor)
-				ui.Text(c, "实时折射会增加性能开销，部分背景下文字可能略难读。").
-					FontSize(13).LineHeight(1.4).TextColor(ink.muted).Shrink(1).MinWidth(0)
-			})
-			dialogFooter(c, func() {
-				if settingButton(c.Key("cancel"), ink, "取消", nil, false, false).Clicked() {
-					sv.confirmGlass = false
-				}
-				if primaryButton(c.Key("confirm"), "确认开启", nil, a.pal, false).Clicked() {
-					sv.confirmGlass = false
-					a.settings.GlobalGlass = true
-					a.leavePowerSaver()
-					a.changed()
-				}
-			})
+// settingsContent is what the settings' pane holds: the destinations and the
+// page, and the close button.
+func (a *app) settingsContent(c *ui.Context) {
+	ink := a.inkOn(false)
+	a.scalingBody(c, func() {
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			a.settingsSidebar(c)
+			a.settingsBody(c)
+		})
+		ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
+			if iconButton(c.Key("close"), iconX, 14, ink.muted, "关闭").Background(ink.hover).Clicked() {
+				a.settingsView.open = false
+			}
 		})
 	})
 }
@@ -861,8 +866,8 @@ func (a *app) scrobbleRow(k *settingsKit) {
 func (a *app) settingsPlaybackPage(k *settingsKit) {
 	c, s := k.c, &a.settings
 	k.group("音质与声音", func() {
-		k.rowOf(settingRow{label: "播放音质", desc: "无损与 Hi-Res 需要黑胶 VIP，超清母带需要黑胶 SVIP，切换后立即生效",
-			tip: "会员不够时，播放所能播放的最高音质"}, func() {
+		k.rowOf(settingRow{label: "播放音质", desc: "无损、Hi-Res 与高清臻音需要黑胶 VIP，臻音全景声、杜比全景声与超清母带需要黑胶 SVIP，切换后立即生效",
+			tip: "会员不够、或这首歌没有该音质时，播放所能播放的最高音质"}, func() {
 			labels := make([]string, len(qualityLevels))
 			chosen := qualityLevels[2].label
 			for i, q := range qualityLevels {
@@ -1344,21 +1349,6 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			}
 		})
 	})
-	// Only on macOS, the one with a notch player (#375): its greeting turns
-	// it on, and here it is turned off.
-	if a.notch != nil {
-		k.group("刘海播放器", func() {
-			k.row("显示刘海播放器", "像灵动岛一样，指针在屏幕顶部的刘海处停一下，展开迷你播放器", func() {
-				k.toggle("notch", "显示刘海播放器", &s.Notch, false, nil)
-			})
-			k.sub("播放时显示封面和波形", "显示在刘海两侧，可能遮挡刘海旁的菜单栏图标", s.Notch, func() {
-				k.toggle("notch-activity", "播放时显示封面和波形", &s.NotchActivity, false, nil)
-			})
-			k.sub("在没有刘海的屏幕上常驻", "关闭时，把指针推到屏幕顶部中央才会出现，不遮挡菜单栏", s.Notch, func() {
-				k.toggle("notch-virtual", "在没有刘海的屏幕上常驻", &s.NotchVirtual, false, nil)
-			})
-		})
-	}
 	k.group("任务栏与系统媒体", func() {
 		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
 			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
@@ -1384,10 +1374,7 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 func (a *app) settingsAboutPage(k *settingsKit) {
 	s := &a.settings
 	k.group("软件信息", func() {
-		k.block("软件信息 版本 源码 原项目 开源 "+mygo.App.Version(), func() { a.aboutCard(k) })
-	})
-	k.group("支持作者", func() {
-		k.block(supportWords, func() { a.supportCard(k) })
+		k.block("软件信息 版本 源码 下载 原作者 开源 仓库 "+mygo.App.Version(), func() { a.aboutCard(k) })
 	})
 	if a.updates {
 		k.group("更新", func() {
@@ -1405,24 +1392,10 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 			k.sub("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你", s.UpdateChecks, func() {
 				k.toggle("update-downloads", "自动安装更新", &s.UpdateInstall, false, nil)
 			})
-			a.channelRow(k)
-			k.row("下载源", "自动：先连 GitHub，连不上再换镜像源；也可以固定用其中一个。无论从哪里下载，都会校验签名", func() {
-				sources := updateSources()
-				labels := make([]string, len(sources))
-				chosen := sources[0].label
-				for i, src := range sources {
-					labels[i] = src.label
-					if src.source == s.UpdateSource {
-						chosen = src.label
-					}
-				}
-				k.choose("update-source", "下载源", chosen, labels, func(i int) {
-					s.UpdateSource = sources[i].source
-					a.applyUpdateSource()
-					a.changed()
-				})
-			})
-			k.row("当前版本 "+mygo.App.Version(), "新版本来自 GitHub 的 nya-owo/cloudy", func() {
+			// The channel and the download source are not offered: one is
+			// stable, the other checks GitHub and falls back to its mirrors on
+			// its own (the user, 2026-12-06).
+			k.row("当前版本 "+mygo.App.Version(), "新版本来自 GitHub 的 xiao-czi/Cloudy-Next", func() {
 				if k.button("check-updates", "检查更新", nil, false, false).Clicked() {
 					a.checkForUpdates()
 				}
@@ -1431,7 +1404,7 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 	}
 	k.group("反馈", func() {
 		k.block("反馈 建议 问题 bug 私信 邮件", func() { a.feedbackCard(k.c, k.ink) })
-		k.row("诊断日志", "netease.log 记录与网易云之间的请求和登录过程，不含 Cookie 原文；crash.log 记录闪退时的错误。遇到登录失效或闪退时，把这两个文件发给作者", func() {
+		k.row("诊断日志", "记录与网易云之间的请求和登录过程，不含 Cookie 原文。遇到登录失效时，把这个文件发给作者", func() {
 			if k.button("diag-log", "在文件夹中显示", iconFolder, false, false).Clicked() {
 				if path := netease.DiagLogPath(); path != "" {
 					mygo.Shell.ShowItemInFolder(path)

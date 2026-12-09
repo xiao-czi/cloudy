@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"runtime"
 	"time"
@@ -244,6 +245,13 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 			effect("np-light", "播放页微光", &s.NpLight)
 		})
 		slider("微光强度", &s.GlowLevel, s.NpLight)
+		k.row("歌词柔光", "正在唱的一句，字后那层柔光；关掉它，进度条和音量的微光照旧", func() {
+			on := !s.LyricGlowOff
+			k.toggle("lyric-glow", "歌词柔光", &on, false, func() { s.LyricGlowOff = !on })
+		})
+		k.row("后台自动开启分析", "不打开分析页时也在后台测量频谱、响度与速度，分析页一打开就有数据；会多耗一点电", func() {
+			effect("analysis-always", "后台自动开启分析", &s.AnalysisAlways)
+		})
 		k.row("进度条烟雾", "进度条化作拖着烟雾的光点", func() {
 			effect("smoke", "进度条烟雾特效", &s.Smoke)
 		})
@@ -293,14 +301,34 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 			under := a.lyricUnder()
 			a.segmentedControl(k.c.Key("lyric-under"), &under, lyricUnderLabels, true, a.setLyricUnder)
 		})
-		k.row("逐字高亮", "唱到哪个字亮到哪个字；关闭后整行一起亮起", func() {
-			words := !s.NpWholeLines
-			k.toggle("np-words", "逐字高亮", &words, false, func() { s.NpWholeLines = !words })
+		k.row("丝滑滚动", "唱到哪填到哪：跟桌面歌词一样一道光扫过去，一个字母一个字母地亮，按词亮，或者不亮——整句一起出来；折行的句子两种填充都按字母走", func() {
+			labels := []string{"卡拉OK式扫光", "拉丁字母逐字", "逐字高亮", "关"}
+			mode := a.lyricFill()
+			chosen := labels[0]
+			switch mode {
+			case "glyph":
+				chosen = labels[1]
+			case "words":
+				chosen = labels[2]
+			case "off":
+				chosen = labels[3]
+			}
+			k.choose("lyric-fill", "丝滑滚动", chosen, labels, func(i int) {
+				s.NpWholeLines = i == 3
+				s.LyricKaraoke = i < 2
+				switch i {
+				case 0:
+					s.LyricFill = "sweep"
+				case 1:
+					s.LyricFill = "glyph"
+				}
+				a.changed()
+			})
 		})
 		k.row("其他来源逐字歌词", "网易云只有逐行歌词时，从 AMLL 歌词库或酷狗找逐字歌词", func() {
 			k.toggle("more-words", "其他来源逐字歌词", &s.MoreWords, false, func() { moreWordsOn.Store(s.MoreWords) })
 		})
-		k.row("隐藏制作信息", "不显示作词、作曲、编曲等行", func() {
+		k.row("隐藏制作信息", "不显示作词、作曲、编曲、演唱等署名行，开头的制作名单和「制作信息」的标题一起收起", func() {
 			k.toggle("hide-credits", "隐藏制作信息", &s.HideCredits, false, nil)
 		})
 		k.row("热评模式", "歌词处换成这首歌的热门评论，一条接一条地轮换", func() {
@@ -358,25 +386,73 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 			k.sub("全屏时也显示", "关闭时，玩全屏游戏或看全屏视频会自动隐藏桌面歌词，避免掉帧", s.DeskLyrics, func() {
 				k.toggle("desk-over-fullscreen", "全屏时也显示桌面歌词", &s.DeskOverFullscreen, false, nil)
 			})
+			k.sub("录屏隐身", "OBS、录屏软件和截图里看不到桌面歌词，录出来的画面里只有它后面的内容；需要 Windows 10 2004 及以上", s.DeskLyrics, func() {
+				k.toggle("desk-no-capture", "录屏隐身", &s.DeskNoCapture, false, a.applyDeskNoCapture)
+			})
 		}
+	})
+	k.group("歌词视频", func() {
+		k.row("画面", "导出的视频是横屏 1080p、720p，还是竖屏 1080×1920", func() {
+			labels := make([]string, len(videoSizes))
+			chosen := videoSizes[0].label
+			for i, v := range videoSizes {
+				labels[i] = v.label
+				if v.id == s.VideoSize {
+					chosen = v.label
+				}
+			}
+			k.choose("video-size", "歌词视频画面", chosen, labels, func(i int) {
+				s.VideoSize = videoSizes[i].id
+				a.changed()
+			})
+		})
+		k.row("帧率", "24、30 或 60 帧每秒，越高越顺，文件也越大", func() {
+			labels := make([]string, len(videoFPSs))
+			chosen := "30 帧"
+			for i, f := range videoFPSs {
+				labels[i] = fmt.Sprintf("%d 帧", f)
+				if f == a.videoFPS() {
+					chosen = labels[i]
+				}
+			}
+			k.choose("video-fps", "歌词视频帧率", chosen, labels, func(i int) {
+				s.VideoFPS = videoFPSs[i]
+				a.changed()
+			})
+		})
+		k.row("高亮当前句", "正在唱的一句用亮色填满，其余几句淡下去", func() {
+			k.toggle("video-highlight", "歌词视频高亮", &s.VideoHighlight, false, nil)
+		})
+		k.row("滚动", "歌词随歌曲滚动，而不是一句一句地换", func() {
+			k.toggle("video-scroll", "歌词视频滚动", &s.VideoScroll, false, nil)
+		})
+		k.row("透明导出的胶囊", "桌面歌词那一路导出的是透明底的胶囊；关掉就只导出字，底板透明，直接叠在自己的片子上", func() {
+			k.toggle("video-pill", "歌词视频胶囊底板", &s.VideoPill, false, nil)
+		})
+		k.sub("胶囊不透明度", "调低后胶囊半透明，剪映里叠在画面上能透出下层的画面", s.VideoPill, func() {
+			a.settingSlider(k.c.Key("video-pill-alpha"), "胶囊不透明度", &s.VideoPillAlpha, s.VideoPill, k.ink)
+		})
+		// The words have an alpha of their own, apart from the capsule's: one
+		// may go faint while the other stays plain (the user, 2026-12-08).
+		k.row("字的不透明度", "桌面歌词那一路的唱词、翻译和下一句，可以单独调淡，和上面胶囊的浓淡分开调；叠在自己的片子上更服帖", func() {
+			a.settingSlider(k.c.Key("video-text-alpha"), "字的不透明度", &s.VideoTextAlpha, true, k.ink)
+		})
 	})
 }
 
-// The materials the window is made of, as presets of the five switches
-// under 自定义: flat color, the cover's colors with a glass bar and glass
-// panels, as the app comes, or liquid glass all through.
+// The materials the window is made of, as presets of the switches under
+// 自定义: flat color, or the cover's colors with a glass bar and glass panels,
+// as the app comes. Liquid glass all through was a third until the user
+// dropped it (2026-12-06).
 const (
 	materialFlat = iota
 	materialCover
-	materialGlass
 )
 
 // material returns the preset the settings are at, or -1 for a mix of
 // its own.
 func (s *settings) material() int {
 	switch {
-	case s.GlobalGlass:
-		return materialGlass
 	case s.SidebarGlass && s.MainGlass && s.LiquidGlass && s.GlassPanels && !s.MenuPlain && !s.DialogPlain && !s.AnalysisPlain:
 		return materialCover
 	case !s.SidebarGlass && !s.MainGlass && !s.LiquidGlass && !s.GlassPanels:
@@ -393,12 +469,8 @@ func materialThumb(p *ui.Painter, r ui.Rect, kind int, tint ui.Color, dark bool)
 		base, bar = ui.RGB(42, 42, 46), white.Alpha(0.12)
 	}
 	main, side := base, base.Mix(ui.RGB(128, 128, 128), 0.1)
-	switch kind {
-	case materialCover:
+	if kind == materialCover {
 		main, side = base.Mix(tint, 0.3), base.Mix(tint, 0.42)
-	case materialGlass:
-		main, side = base.Mix(tint, 0.5), base.Mix(tint, 0.62)
-		bar = white.Alpha(0.3)
 	}
 	p.Fill(r, main, 8)
 	sw := r.W * 0.3
@@ -412,20 +484,16 @@ func materialThumb(p *ui.Painter, r ui.Rect, kind int, tint ui.Color, dark bool)
 	}
 	pill := ui.Rect{X: r.X + sw + 8, Y: r.Y + r.H - 17, W: r.W - sw - 16, H: 10}
 	p.Fill(pill, bar, 5)
-	if kind == materialGlass {
-		p.Stroke(pill, white.Alpha(0.55), 5, 1)
-	}
 }
 
 // materialGroup chooses the window's material: a preset, or under
 // 自定义 each part of it.
 func (a *app) materialGroup(k *settingsKit) {
 	c, s := k.c, &a.settings
-	sv := &a.settingsView
 	k.group("材质", func() {
-		k.block("材质 纯色 封面色 液态玻璃 玻璃 背景", func() {
+		k.block("材质 纯色 封面色 玻璃 背景", func() {
 			tint, dark := a.thumbTint(), a.pal.dark
-			picked, ok := a.choiceCards(c, "material-cards", "材质", []string{"纯色", "封面色", "液态玻璃"}, s.material(), 3, func(i int) {
+			picked, ok := a.choiceCards(c, "material-cards", "材质", []string{"纯色", "封面色"}, s.material(), 2, func(i int) {
 				ui.Box(c.Key("material")).Height(thumbHeight).Draw(func(p *ui.Painter, r ui.Rect) {
 					materialThumb(p, r, i, tint, dark)
 				})
@@ -434,10 +502,6 @@ func (a *app) materialGroup(k *settingsKit) {
 				return
 			}
 			switch picked {
-			case materialGlass:
-				// Asked first, as its switch asks.
-				sv.confirmGlass = true
-				return
 			case materialFlat:
 				s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, false, false, false, false
 				s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
@@ -452,30 +516,10 @@ func (a *app) materialGroup(k *settingsKit) {
 			a.changed()
 		})
 		a.pageImageRows(k)
-		open := sv.materialOpen
-		k.opens("material-custom", "自定义材质", "自定义", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
-			sv.materialOpen = !open
-			a.redraw()
-		})
-		// What it opens: in a drawer, but as rows where a search looks.
+		// Each part of the material, shown as it is: 自定义 kept them behind a
+		// drawer until the user had them all out (2026-12-06).
 		parts := func() {
-			k.sub("全局液态玻璃", "通透的封面色背景，播放栏、菜单和对话框都用玻璃", true, func() {
-				on := s.GlobalGlass
-				if settingSwitch(c.Key("global-glass"), &on).Label("切换全局液态玻璃").Changed() {
-					if on {
-						sv.confirmGlass = true
-					} else {
-						s.GlobalGlass = false
-						a.changed()
-					}
-				}
-			})
 			part := func(key, label string, stored *bool, after func()) {
-				if s.GlobalGlass {
-					on := true
-					k.toggle(key, label, &on, true, nil)
-					return
-				}
 				k.toggle(key, label, stored, false, after)
 			}
 			// The cover's colors take the place of the accent chosen: said, in a
@@ -501,16 +545,6 @@ func (a *app) materialGroup(k *settingsKit) {
 			// Each place is plain (默认), in liquid glass, which bends at its
 			// rim and thickens over what is busy, or in frosted. 玻璃播放栏 and
 			// 界面玻璃 were switches of their own up to 1.3.10.
-			leaveGlobal := func() {
-				if !s.GlobalGlass {
-					return
-				}
-				// Each place keeps the glass the global glass gave it.
-				s.MenuLiquid, s.DialogLiquid = new(!s.frosted(sceneMenu)), new(!s.frosted(sceneDialog))
-				s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, true, true, true, true
-				s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
-				a.toast = "已关闭全局液态玻璃"
-			}
 			glassKind := func(key, label string, scene glassScene, glazed bool, pick func(i int)) {
 				i := 0
 				if glazed {
@@ -520,9 +554,6 @@ func (a *app) materialGroup(k *settingsKit) {
 					}
 				}
 				if k.pick(key, label, &i, "默认", "液态玻璃", "毛玻璃") {
-					if i == 0 {
-						leaveGlobal()
-					}
 					pick(i)
 					if i > 0 {
 						a.leavePowerSaver()
@@ -548,10 +579,10 @@ func (a *app) materialGroup(k *settingsKit) {
 				}
 			}
 			placeGlazed := func(scene glassScene) bool {
-				return s.GlobalGlass || s.GlassPanels && !*s.plainOf(scene)
+				return s.GlassPanels && !*s.plainOf(scene)
 			}
 			k.sub("播放栏玻璃", "液态玻璃边缘折射、随背景调整浓淡；毛玻璃更朦胧", true, func() {
-				glassKind("bar-glass-kind", "播放栏玻璃", sceneBar, s.GlobalGlass || s.LiquidGlass, func(i int) {
+				glassKind("bar-glass-kind", "播放栏玻璃", sceneBar, s.LiquidGlass, func(i int) {
 					s.LiquidGlass = i > 0
 					if i > 0 {
 						s.BarFrost = i == 2
@@ -568,12 +599,8 @@ func (a *app) materialGroup(k *settingsKit) {
 				glassKind("analysis-glass-kind", "分析页卡片玻璃", sceneAnalysis, placeGlazed(sceneAnalysis), paneKind(sceneAnalysis, func(l bool) { s.AnalysisFrost = !l }))
 			})
 			// Where Windows's transparency effects are off, the glass chosen
-			// above is solid: said, with the way to keep it (#69).
-			if a.sysOpaque || s.IgnoreSystemTransparency || k.searching {
-				k.sub("无视系统透明效果设置", onSystem("", "关闭了透明效果时，玻璃会改用不透明底色；打开后仍按上面的设置显示玻璃"), true, func() {
-					k.toggle("ignore-system-transparency", "无视系统透明效果设置", &s.IgnoreSystemTransparency, false, nil)
-				})
-			}
+			// above is solid, as it always is now: the switch that kept it
+			// glazed anyway is gone (the user, 2026-12-06).
 			refractive := s.playerGlass() && !s.BarFrost
 			for _, scene := range []glassScene{sceneMenu, sceneDialog, sceneAnalysis} {
 				refractive = refractive || s.glassIn(scene) && !s.frosted(scene)
@@ -598,11 +625,7 @@ func (a *app) materialGroup(k *settingsKit) {
 				a.settingSlider(c.Key("折射强度"), "折射强度", &s.GlassBend, true, k.ink)
 			})
 		}
-		if k.probe || k.searching {
-			parts()
-		} else {
-			drawer(c, "material-parts", open, parts)
-		}
+		parts()
 		k.row("封面上的顶部遮罩", "在有封面的页面顶部铺一层淡淡的底色，让右上角的最小化、关闭按钮看得更清楚", func() {
 			k.toggle("top-veil", "封面上的顶部遮罩", &s.TopVeil, false, nil)
 		})
@@ -642,6 +665,17 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 		}
 		k.row("封面旋转", "播放时播放栏里的封面像黑胶一样转动", func() {
 			k.toggle("bar-spin", "播放栏封面旋转", &s.BarSpin, false, a.leavePowerSaver)
+		})
+		k.row("帧率", "满帧跟着显示器走（120Hz 的屏就 120 帧）；60 帧更省电。省电模式固定 30 帧", func() {
+			rates := []string{"", "60"}
+			i := 0
+			if s.FrameRate == "60" {
+				i = 1
+			}
+			if k.pick("frame-rate", "帧率", &i, "满帧", "60 帧") {
+				s.FrameRate = rates[i]
+				a.changed()
+			}
 		})
 	})
 	k.group("文字", func() {

@@ -40,9 +40,6 @@ type Album struct {
 	// Mark is NetEase's flags of the album; markExplicit among them. The
 	// lists of an artist's albums carry it, an album's own page often 0.
 	Mark int64 `json:"mark,omitempty"`
-	// TagArtist is the album artist a file's tags name (TPE2, ALBUMARTIST),
-	// for files only: it keeps an album of songs with guests one (#347).
-	TagArtist string `json:"tagArtist,omitempty"`
 }
 
 // markExplicit is the flag of mark NetEase sets on a song, or an album, of
@@ -576,12 +573,94 @@ type Stream struct {
 	Peak float64 `json:"peak"`
 }
 
-// Levels are the stream levels, from the lowest.
-var Levels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jymaster"}
+// Levels are the stream levels, from the lowest: the lossy ones, then the
+// lossless, and the ones of the immersive qualities the desktop client has
+// besides, 高清臻音 (jyeffect), 臻音全景声 (vivid) and 杜比全景声 (dolby),
+// which NetEase asks for as any other level of its
+// "获取歌曲音质（新版）" (song/enhance/player/url/v1). 沉浸环绕声 (sky) is
+// gone from NetEase's own menu, and served for almost no song.
+var Levels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jyeffect", "vivid", "dolby", "jymaster"}
 
 // Lossless reports whether level streams FLAC.
 func Lossless(level string) bool {
-	return level == "lossless" || level == "hires" || level == "jymaster"
+	switch level {
+	case "lossless", "hires", "jymaster", "jyeffect", "vivid", "dolby":
+		return true
+	}
+	return false
+}
+
+// Immersive reports whether level is one of the immersive qualities, which
+// NetEase serves with more than two channels of its own, or a binaural mix
+// of them: 臻音全景声 and 杜比全景声.
+func Immersive(level string) bool {
+	return level == "vivid" || level == "dolby"
+}
+
+// Quality is a level NetEase serves a song at, and the size of the file it
+// serves there, in bytes.
+type Quality struct {
+	Level string `json:"level"`
+	Size  int64  `json:"size"`
+}
+
+// qualityAskWait is how long SongQualities waits for the levels it asks for
+// before it answers with those that came: a song's menu must not hang on
+// the one NetEase is slow about.
+const qualityAskWait = 5 * time.Second
+
+// SongQualities asks NetEase which of Levels it serves id at, and how large
+// each of the files is: every level is asked for at once, through the same
+// call the player streams by (获取歌曲音质), and the levels it answers with
+// that level are the song's. It answers in the order of Levels; a level the
+// song has not is left out. The levels are the song's own, whatever the
+// listener holds: NetEase names what it serves a song at to anyone.
+func SongQualities(ctx context.Context, id int64) []Quality {
+	var (
+		mu    sync.Mutex
+		found []Quality
+		wg    sync.WaitGroup
+	)
+	for _, level := range Levels {
+		wg.Add(1)
+		go func(level string) {
+			defer wg.Done()
+			st, err := SongURLContext(ctx, id, level)
+			if err != nil || st == nil || st.Size <= 0 {
+				return
+			}
+			// Answered at a level below the one asked for, the song has not
+			// the one asked for.
+			if st.Level != "" && st.Level != level {
+				return
+			}
+			mu.Lock()
+			found = append(found, Quality{Level: level, Size: st.Size})
+			mu.Unlock()
+		}(level)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(qualityAskWait):
+	case <-ctx.Done():
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	kept := make([]Quality, 0, len(found))
+	for _, level := range Levels {
+		for _, q := range found {
+			if q.Level == level {
+				kept = append(kept, q)
+				break
+			}
+		}
+	}
+	return kept
 }
 
 // SongURL returns where to stream a track, MP3 or FLAC, at level (one of

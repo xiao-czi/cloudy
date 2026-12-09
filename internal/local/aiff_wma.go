@@ -183,7 +183,7 @@ func readASFExtended(b []byte, s *Song) {
 		case "WM/AlbumTitle":
 			s.Album = first(s.Album, str)
 		case "WM/AlbumArtist":
-			s.AlbumArtist = first(s.AlbumArtist, str)
+			s.Artist = first(s.Artist, str)
 		case "WM/TrackNumber", "WM/Track":
 			if s.Track == 0 {
 				s.Track = number(str)

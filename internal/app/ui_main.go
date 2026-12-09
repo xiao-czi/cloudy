@@ -22,8 +22,10 @@ func (a *app) view(c *ui.Context) {
 		a.pollPersonal(c.Now())
 		c.After(30 * time.Second)
 	}
-	// The desktop asking for opaque surfaces makes the app's own glass solid.
-	a.settings.opaque = a.sysOpaque && !a.settings.IgnoreSystemTransparency
+	// The desktop's opaque surfaces no longer make the app's glass solid: the
+	// glass stays wherever the listener chose it, as the switch that kept it
+	// (now gone) had it on for everyone (the user, 2026-12-06).
+	a.settings.opaque = false
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	if accent := a.chosenAccent(); accent != "" {
@@ -150,9 +152,9 @@ func (a *app) view(c *ui.Context) {
 	a.downloadDeleteDialog(c)
 	a.downloadConfirmDialog(c)
 	a.cloudDeleteDialog(c)
+	a.localLyricsDialog(c)
 	a.settingsPanel(c)
 	a.privateMessagesPanel(c)
-	a.globalGlassDialog(c)
 	a.signOutDialog(c)
 	a.introDialog(c)
 	a.accentDialog(c)
@@ -190,14 +192,23 @@ func (a *app) view(c *ui.Context) {
 		a.seekKeys(c)
 	}
 	if a.toast != "" {
-		if a.toastAs != "" {
-			// What it says replaces what the last of its kind said, in
-			// its place, rather than stacking over it.
-			c.AddToast(ui.Toast{ID: a.toastAs, Title: a.toast})
-		} else {
-			c.Toast(a.toast)
+		t := ui.Toast{ID: a.toastAs, Title: a.toast}
+		if a.toastAs == "" {
+			t.ID = a.toast
 		}
-		a.toast, a.toastAs = "", ""
+		// What it saved, where: a link beside the word opens the folder (the
+		// user, 2026-12-05).
+		if a.toastAction != "" {
+			t.Action, t.OnAction = a.toastAction, a.toastDo
+		}
+		// A switch saying what it turned to has its say and goes: four
+		// seconds of it sat over the lyrics long after it was read (the
+		// user, 2026-12-05).
+		if a.toastFor > 0 {
+			t.Timeout = a.toastFor
+		}
+		c.AddToast(t)
+		a.toast, a.toastAs, a.toastFor, a.toastAction, a.toastDo = "", "", 0, "", nil
 	}
 	a.settleQueueTakeOut()
 	a.syncWindows()
@@ -961,6 +972,9 @@ func (a *app) askPlaylist(id int64) {
 // one about it, rather than stacking over it.
 func (a *app) say(what, msg string) {
 	a.toast, a.toastAs = msg, "state:"+what
+	// Two seconds: a switch turned says what it turned to, and is gone
+	// before it covers what was turned (the user, 2026-12-05).
+	a.toastFor = 2 * time.Second
 }
 
 func firstPlayable(tracks []netease.Track) int {

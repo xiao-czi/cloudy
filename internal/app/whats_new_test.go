@@ -64,6 +64,16 @@ func TestNoteVersion(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not fetch the notes")
 	}
+	// An instance of the version from before the update, still running,
+	// saves the settings whole: the version put back is not said again.
+	a.whatsNew.open = false
+	reverted := loadSettingsFrom(a.settings.path)
+	reverted.LastVersion, reverted.CoverNoticed, reverted.TryNoticed = "1.2.10", false, false
+	a.settings = reverted
+	a.noteVersion("1.2.11")
+	if a.whatsNew.open {
+		t.Fatal("said again after the settings were put back to the version from before")
+	}
 	// A development build has no version.
 	a.whatsNew.open = false
 	a.noteVersion("")

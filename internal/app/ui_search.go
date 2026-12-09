@@ -50,6 +50,19 @@ func (a *app) search(q string) {
 	a.searchFor(route{page: pageSearch, query: q, kind: kind})
 }
 
+// searchSubmitted is what Enter in the search field does: it searches q,
+// or, with nothing in it, opens the home page. A search deleted leaves
+// nothing to look for, where the first search in the history, highlighted
+// as the popup opens on a blank field, would otherwise be searched again.
+func (a *app) searchSubmitted(q string) {
+	if strings.TrimSpace(q) == "" {
+		a.dismissSuggestions()
+		a.open(route{page: pageHome})
+		return
+	}
+	a.search(q)
+}
+
 // searchFor opens the page of a search, remembering its query. Searched
 // for again, it loads anew.
 func (a *app) searchFor(r route) {

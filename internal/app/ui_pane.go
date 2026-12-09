@@ -98,14 +98,6 @@ type menuAction struct {
 	danger bool // it deletes: red under the pointer
 	do     func()
 	sub    [][]menuAction
-	// key tells the row apart from others of the same label, as two of the
-	// listener's playlists of one name (#365); nil, its label does.
-	key any
-	// pictured shows cover in place of its icon, or a cover's place while
-	// it has none: a playlist's, for the listener to know it by more than
-	// its name (viewers' ask, 2026-12-05).
-	pictured bool
-	cover    string
 }
 
 // paneMenu is the menu open, one at a time, in a pane of its own over all:
@@ -389,13 +381,12 @@ func (a *app) menuOverlay(c *ui.Context) {
 					m.measure(page)
 					m.pageIn(page, "sub:"+sub.label)
 					page.Children(func() {
-						slot := menuSlot(sub.sub)
-						if a.menuRowIn(c.Key("back"), menuAction{label: "返回", title: sub.label, icon: iconBack}, false, max(slot, menuIcon), ink).Clicked() {
+						if a.menuRow(c.Key("back"), menuAction{label: "返回", title: sub.label, icon: iconBack}, false, true, ink).Clicked() {
 							m.sub, m.query = nil, ""
 						}
 						menuLine(c.Key("back-line"), ink)
 						a.menuSearch(c, ink)
-						ui.Scroll(c.Key("menu-list")).MaxHeight(menuListHeight).Gap(1).Children(func() { a.menuGroups(c, matching(sub.sub, m.query), max(slot, menuIcon), ink) })
+						ui.Scroll(c.Key("menu-list")).MaxHeight(menuListHeight).Gap(1).Children(func() { a.menuGroups(c, matching(sub.sub, m.query), true, ink) })
 					})
 					return
 				}
@@ -408,11 +399,11 @@ func (a *app) menuOverlay(c *ui.Context) {
 						menuLine(c.Key("head-line"), ink)
 					}
 					a.menuSearch(c, ink)
-					groups, slot := matching(m.groups, m.query), menuSlot(m.groups)
+					groups := matching(m.groups, m.query)
 					if room := m.room(h); menuRows(m.groups) > room {
-						ui.Scroll(c.Key("menu-groups")).MaxHeight(room).Gap(1).Children(func() { a.menuGroups(c, groups, slot, ink) })
+						ui.Scroll(c.Key("menu-groups")).MaxHeight(room).Gap(1).Children(func() { a.menuGroups(c, groups, menuHasIcons(m.groups), ink) })
 					} else {
-						a.menuGroups(c, groups, slot, ink)
+						a.menuGroups(c, groups, menuHasIcons(m.groups), ink)
 					}
 				})
 			})
@@ -423,6 +414,7 @@ func (a *app) menuOverlay(c *ui.Context) {
 			// It opens next at its first page (openMenu).
 			m.open, m.closedAt = false, time.Now()
 		}
+		
 	})
 }
 
@@ -453,24 +445,15 @@ func (a *app) menuSearch(c *ui.Context, ink paneInk) {
 	}
 }
 
-// menuGroups lists groups in the menu, a line between them; slot is the
-// room of the icons of its page's rows, as menuSlot finds it.
-func (a *app) menuGroups(c *ui.Context, groups [][]menuAction, slot float32, ink paneInk) {
-	// Rows of one label and no key of their own are told apart by how
-	// many came before: with one key, they would be one row to the pointer.
-	seen := map[string]int{}
+// menuGroups lists groups in the menu, a line between them; icons says that
+// rows of its page have icons, as the one back from a list has.
+func (a *app) menuGroups(c *ui.Context, groups [][]menuAction, icons bool, ink paneInk) {
 	for i, group := range groups {
 		if i > 0 {
 			menuLine(c.Key(i), ink)
 		}
 		for _, act := range group {
-			if act.key == nil {
-				if n := seen[act.label]; n > 0 {
-					act.key = menuRepeat{act.label, n}
-				}
-				seen[act.label]++
-			}
-			if row := a.menuRowIn(c, act, act.sub != nil, slot, ink); row.Clicked() {
+			if row := a.menuRow(c, act, act.sub != nil, icons, ink); row.Clicked() {
 				if act.locked != "" {
 					a.toast = act.locked
 					continue
@@ -487,60 +470,25 @@ func (a *app) menuGroups(c *ui.Context, groups [][]menuAction, slot float32, ink
 	}
 }
 
-// menuRepeat keys the nth row of a label another row of the menu has.
-type menuRepeat struct {
-	label string
-	n     int
-}
-
-// menuPlaylist keys a row that names the listener's playlist of that ID.
-type menuPlaylist int64
-
-// How wide the icons of a menu's rows are: icons, and covers. A page of
-// covers puts the icons of its other rows in the middle of as wide a room,
-// for all the words to start in one line.
-const (
-	menuIcon  = 16
-	menuCover = 26
-)
-
-// menuSlot is the room the icons of the rows of groups take: none, that of
-// an icon, or that of a cover. Rows with none keep the room then, for all
-// the words to start in one line. Give every row of a menu an icon, or
-// none (TestMenusHaveIconsOrNone).
-func menuSlot(groups [][]menuAction) float32 {
-	slot := float32(0)
+// menuHasIcons reports whether rows of groups have icons: those that have
+// none keep the room of one then, for all the words to start in one line.
+// Give every row of a menu an icon, or none (TestMenusHaveIconsOrNone).
+func menuHasIcons(groups [][]menuAction) bool {
 	for _, g := range groups {
 		for _, act := range g {
-			switch {
-			case act.pictured:
-				return menuCover
-			case act.icon != nil:
-				slot = menuIcon
+			if act.icon != nil {
+				return true
 			}
 		}
 	}
-	return slot
+	return false
 }
 
 // menuRow is a row of a menu, its corners concentric with the pane's,
 // lighter under the pointer; opens says that it opens more, icons that rows
 // of the menu have icons.
 func (a *app) menuRow(c *ui.Context, act menuAction, opens, icons bool, ink paneInk) ui.Element {
-	slot := float32(0)
-	if icons {
-		slot = menuIcon
-	}
-	return a.menuRowIn(c, act, opens, slot, ink)
-}
-
-// menuRowIn is menuRow with its icon in a room slot wide.
-func (a *app) menuRowIn(c *ui.Context, act menuAction, opens bool, slot float32, ink paneInk) ui.Element {
-	var key any = act.label
-	if act.key != nil {
-		key = act.key
-	}
-	b := ui.ButtonBase(c.Key(key)).Role(ui.RoleMenuItem).Label(act.label).Height(38).PaddingX(10).Gap(11).Radius(14).
+	b := ui.ButtonBase(c.Key(act.label)).Role(ui.RoleMenuItem).Label(act.label).Height(38).PaddingX(10).Gap(11).Radius(14).
 		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
 	bg := ui.Transparent
 	switch {
@@ -566,16 +514,10 @@ func (a *app) menuRowIn(c *ui.Context, act menuAction, opens bool, slot float32,
 	}
 	b.Children(func() {
 		switch {
-		case act.pictured:
-			a.cover(c.Key("cover"), act.cover, 96, menuCover, 8).Shrink(0)
-		case act.icon != nil && slot > menuIcon:
-			ui.Box(c.Key("icon-room")).Size(slot, menuIcon).Shrink(0).Center().Children(func() {
-				ui.Icon(c, act.icon).Size(menuIcon, menuIcon).TextColor(mark)
-			})
 		case act.icon != nil:
-			ui.Icon(c, act.icon).Size(menuIcon, menuIcon).Shrink(0).TextColor(mark)
-		case slot > 0:
-			ui.Box(c.Key("no-icon")).Size(slot, menuIcon).Shrink(0)
+			ui.Icon(c, act.icon).Size(16, 16).Shrink(0).TextColor(mark)
+		case icons:
+			ui.Box(c.Key("no-icon")).Size(16, 16).Shrink(0)
 		}
 		ui.Text(c, title).FontSize(13.5).FontWeight(500).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(words)
 		if act.tag != "" {
@@ -731,12 +673,73 @@ func (a *app) paneToasts(c *ui.Context) {
 	ink := a.inkOn(a.nowPlaying)
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.Padding(0, 0, playerBarHeight+10, 0).AlignItems(ui.Center).Justify(ui.End).Gap(8)
+		if job := a.videoJob; job != nil {
+			// The export says how far it has come, where the toasts come: the
+			// menu that started it is shut long before it ends, and there was
+			// nothing to see of it till it failed (the user, 2026-12-05).
+			chip := ui.Box(c.Key("video-job"))
+			a.pane(chip, 20, a.nowPlaying)
+			chip.Row().Gap(10).Padding(10, 16).AlignItems(ui.Center).TextColor(ink.text)
+			done := min(max(job.done, 0), 1)
+			chip.Children(func() {
+				ui.Text(c, "歌词视频").FontSize(13).FontWeight(500)
+				bar := ui.Box(c.Key("bar")).Width(120).Height(4).Radius(999).Background(a.pal.press)
+				bar.Draw(func(p *ui.Painter, r ui.Rect) {
+					if done > 0 {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * done, H: r.H}, a.pal.accent, 4)
+					}
+				})
+				ui.Text(c, job.status).FontSize(12).TextColor(ink.text.Alpha(0.65))
+			})
+		}
+		if q := &a.dl.queue; q.running != nil && !a.downloadProgressOnPage() {
+			// The song arriving says how far it has come, where the export
+			// does, so that a download asked for from any page can be watched
+			// (the user, 2026-12-07). Its rate is beside the bar.
+			chip := ui.Box(c.Key("download-job"))
+			a.pane(chip, 20, a.nowPlaying)
+			chip.Row().Gap(10).Padding(10, 16).AlignItems(ui.Center).TextColor(ink.text)
+			done := 0.0
+			if q.size > 0 {
+				done = min(max(float64(q.done)/float64(q.size), 0), 1)
+			}
+			chip.Children(func() {
+				ui.Icon(c, iconDownload).Size(14, 14).TextColor(a.pal.accent)
+				name := "正在下载"
+				if tr, ok := q.current(); ok && tr.Name != "" {
+					name += " · " + tr.Name
+				}
+				ui.Text(c, name).FontSize(13).FontWeight(500).MaxWidth(220).SingleLine().Shrink(1).MinWidth(0)
+				bar := ui.Box(c.Key("bar")).Width(120).Height(4).Radius(999).Background(a.pal.press).Shrink(0)
+				bar.Draw(func(p *ui.Painter, r ui.Rect) {
+					if done > 0 {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(done), H: r.H}, a.pal.accent, 4)
+					}
+				})
+				ui.Text(c, speedText(q.speed())).FontSize(12).Width(74).FontFeatures("tnum").TextColor(ink.text.Alpha(0.65))
+			})
+		}
 		for _, t := range toasts {
 			toast := ui.ToastBase(c, t)
 			a.pane(toast.Root, 20, a.nowPlaying)
-			toast.Root.Row().Padding(10, 16).TextColor(ink.text).
+			toast.Root.Row().Padding(10, 16).Gap(12).TextColor(ink.text).
 				Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{}})
-			toast.Root.Children(func() { ui.Text(c, t.Title).FontSize(13).FontWeight(500) })
+			toast.Root.Children(func() {
+				ui.Text(c, t.Title).FontSize(13).FontWeight(500)
+				// What it saved, where: a blue link beside it that opens the
+				// folder, as a link is written everywhere else (the user,
+				// 2026-12-06).
+				if t.Action != "" {
+					link := ui.Hex("#0a84ff")
+					if a.nowPlaying || a.pal.dark {
+						link = ui.Hex("#5aa9ff")
+					}
+					b := toast.ActionButton().TextColor(link)
+					b.Children(func() {
+						ui.Text(c, t.Action).FontSize(13).FontWeight(600).TextColor(link)
+					})
+				}
+			})
 		}
 	})
 }
@@ -791,3 +794,4 @@ func selectOpensUp(c *ui.Context, trigger ui.Rect, h int) bool {
 	below, above := over(trigger.Y+trigger.H), over(trigger.Y-float32(h))
 	return below > 0 && above < below
 }
+

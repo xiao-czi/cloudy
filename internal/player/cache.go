@@ -91,7 +91,8 @@ func keepable(level, ext string) bool {
 }
 
 // lookup returns a song kept at level or a better one, open to read, with
-// its stream.
+// its stream: a better file kept is no cost to play, and plays instead of
+// the one asked for (the user, 2026-12-06).
 func (c *Cache) lookup(id int64, level string) (*download, *netease.Stream, bool) {
 	if c == nil {
 		return nil, nil, false

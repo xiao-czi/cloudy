@@ -126,6 +126,9 @@ func (a *app) searchField(c *ui.Context) {
 		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).
 			Placeholder("搜索歌曲、歌手、播客").FontSize(13).Label("搜索")
 		q := strings.TrimSpace(a.query)
+		// picked says an option was clicked, where Enter chooses the one
+		// highlighted, for an empty field goes home instead (searchSubmitted).
+		var picked bool
 		a.songRecognitionButton(c, field)
 		s := &a.suggestions
 		if in.Focused() && cb.Open() && q != "" {
@@ -158,6 +161,11 @@ func (a *app) searchField(c *ui.Context) {
 			a.suggestShown = shown
 			a.growInside(c, panel, "suggest", grown, true, from, 8, 20, 360, 0, a.suggestList(c, shown, func(key, label string) ui.Element {
 				row := cb.Item(key).Label(label)
+				if row.Hovered() {
+					// A click is a pointer over a row, where Enter chooses the
+					// one highlighted alone.
+					picked = true
+				}
 				if row.Highlighted() {
 					row.Background(p.hover)
 				}
@@ -176,10 +184,14 @@ func (a *app) searchField(c *ui.Context) {
 		// Enter on an option closes the combobox before Chosen reports it.
 		// Keep the suggestions until the choice has been resolved.
 		if key, ok := cb.Chosen(); ok {
-			a.choose(key, q)
-		} else if q != "" && (in.Submitted() || submit.Clicked()) {
+			if q == "" && !picked {
+				a.searchSubmitted("")
+			} else {
+				a.choose(key, q)
+			}
+		} else if in.Submitted() || submit.Clicked() {
 			cb.SetOpen(false)
-			a.search(q)
+			a.searchSubmitted(q)
 		}
 		if s.query != "" && (!in.Focused() || !cb.Open() || q == "") {
 			a.dismissSuggestions()
